@@ -19,6 +19,7 @@ const waLink = (phone?: string) => {
   return `https://wa.me/${d.length <= 11 ? '55' + d : d}`;
 };
 const qStr = (bairro: string, municipio: string) => [bairro, municipio, 'RJ', 'Brasil'].filter(Boolean).join(', ');
+const semAcento = (s?: string | null) => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim();
 const esc = (s: any) => String(s ?? '').replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c] || c));
 
 interface LiveLoc { userId: string; userName: string | null; lat: number; lng: number; recordedAt: string; }
@@ -30,7 +31,15 @@ const CampaignMapPage: React.FC = () => {
 
   const [coords, setCoords] = React.useState<Record<string, LatLng>>({});
   const [geocoding, setGeocoding] = React.useState(false);
-  const [layers, setLayers] = React.useState({ equipe: true, visitas: true, live: true, votos: false, reunioes: true, sentimento: true });
+  const [layers, setLayers] = React.useState({ equipe: true, visitas: true, live: true, votos: false, reunioes: true, sentimento: true, tse: false });
+  // Votos oficiais do TSE por local de votação — só com município escolhido (ver tseVotosRouter).
+  const [tseEleicoes, setTseEleicoes] = React.useState<Array<{ ano: number; turno: number; cd_cargo: number; ds_cargo: string }>>([]);
+  const [tseEleicao, setTseEleicao] = React.useState('');   // "ano|turno|cargo"
+  const [tseVotaveis, setTseVotaveis] = React.useState<Array<{ nr_votavel: string; nm_votavel: string; qt_votos: number }>>([]);
+  const [tseNumero, setTseNumero] = React.useState('');
+  const [tseLocais, setTseLocais] = React.useState<Array<{ lat: number; lon: number; local: string | null; bairro: string | null; endereco: string | null; votos: number; validos: number; pct: number | null }>>([]);
+  const [tseResumo, setTseResumo] = React.useState<{ totalVotos: number; pct: number | null; bairros: Array<{ bairro: string; votos: number; pct: number | null }>; semCoord: number } | null>(null);
+  const [tseMsg, setTseMsg] = React.useState('');
   const [live, setLive] = React.useState<LiveLoc[]>([]);
   const [meetings, setMeetings] = React.useState<any[]>([]);
   // Heat de sentimento por bairro (#52) — vem da rota /intelligence/neighborhood-heat
@@ -66,7 +75,7 @@ const CampaignMapPage: React.FC = () => {
   const wrapRef = React.useRef<HTMLDivElement | null>(null);
   const mapDivRef = React.useRef<HTMLDivElement | null>(null);
   const mapRef = React.useRef<any>(null);
-  const lgRef = React.useRef<{ equipe?: any; visitas?: any; votos?: any; reunioes?: any; live?: any; sentimento?: any }>({});
+  const lgRef = React.useRef<{ equipe?: any; visitas?: any; votos?: any; reunioes?: any; live?: any; sentimento?: any; tse?: any }>({});
   const doneRef = React.useRef<Set<string>>(new Set());
 
   // ── Agrupamentos ───────────────────────────────────────────────────
@@ -168,6 +177,49 @@ const CampaignMapPage: React.FC = () => {
     })();
   }, [user?.campaignId]);
 
+  // ── Votos oficiais (TSE) ──────────────────────────────────────────
+  const tseGet = React.useCallback(async (path: string) => {
+    const { authedFetch } = await import('../lib/authedFetch');
+    const r = await authedFetch(`/api/v1/tse/${path}`);
+    if (!r.ok) throw new Error(String(r.status));
+    return r.json();
+  }, []);
+
+  React.useEffect(() => {
+    setTseEleicoes([]); setTseEleicao(''); setTseVotaveis([]); setTseNumero(''); setTseLocais([]); setTseResumo(null);
+    if (!layers.tse) return;
+    if (!fMunicipio) { setTseMsg('Escolha um município para ver os votos oficiais.'); return; }
+    setTseMsg('Carregando eleições…');
+    tseGet(`eleicoes?municipio=${encodeURIComponent(fMunicipio)}`)
+      .then((j) => {
+        const e = j.eleicoes ?? [];
+        setTseEleicoes(e);
+        setTseMsg(e.length ? '' : 'Ainda não há votos do TSE importados para este município.');
+      })
+      .catch(() => setTseMsg('Não foi possível carregar os votos do TSE agora.'));
+  }, [layers.tse, fMunicipio, tseGet]);
+
+  React.useEffect(() => {
+    setTseVotaveis([]); setTseNumero(''); setTseLocais([]); setTseResumo(null);
+    if (!layers.tse || !fMunicipio || !tseEleicao) return;
+    const [ano, turno, cargo] = tseEleicao.split('|');
+    tseGet(`votaveis?municipio=${encodeURIComponent(fMunicipio)}&ano=${ano}&turno=${turno}&cargo=${cargo}`)
+      .then((j) => setTseVotaveis(j.votaveis ?? []))
+      .catch(() => setTseMsg('Não foi possível carregar os candidatos.'));
+  }, [layers.tse, fMunicipio, tseEleicao, tseGet]);
+
+  React.useEffect(() => {
+    setTseLocais([]); setTseResumo(null);
+    if (!layers.tse || !fMunicipio || !tseEleicao || !tseNumero) return;
+    const [ano, turno, cargo] = tseEleicao.split('|');
+    tseGet(`locais?municipio=${encodeURIComponent(fMunicipio)}&ano=${ano}&turno=${turno}&cargo=${cargo}&numero=${tseNumero}`)
+      .then((j) => {
+        setTseLocais(j.locais ?? []);
+        setTseResumo({ totalVotos: j.totalVotos ?? 0, pct: j.pct ?? null, bairros: j.bairros ?? [], semCoord: j.locaisSemCoordenada ?? 0 });
+      })
+      .catch(() => setTseMsg('Não foi possível carregar os votos por local.'));
+  }, [layers.tse, fMunicipio, tseEleicao, tseNumero, tseGet]);
+
   // ── Mapa (init uma vez) ────────────────────────────────────────────
   React.useEffect(() => {
     const L = (window as any).L;
@@ -180,6 +232,7 @@ const CampaignMapPage: React.FC = () => {
     lgRef.current.reunioes = L.layerGroup().addTo(map);
     lgRef.current.live = L.layerGroup().addTo(map);
     lgRef.current.sentimento = L.layerGroup().addTo(map);
+    lgRef.current.tse = L.layerGroup().addTo(map);
     mapRef.current = map;
   }, []);
 
@@ -264,6 +317,21 @@ const CampaignMapPage: React.FC = () => {
       mk.addTo(lgRef.current.sentimento); pts.push([c.lat, c.lng]);
     });
 
+    // Votos oficiais (TSE) por local de votação — coordenada vem do próprio TSE.
+    // Cor pelo % dos válidos no local; tamanho pela quantidade de votos.
+    lgRef.current.tse?.clearLayers();
+    if (layers.tse) {
+      const max = tseLocais.reduce((m, l) => Math.max(m, l.votos), 0) || 1;
+      tseLocais.forEach((l) => {
+        if (fBairro && semAcento(l.bairro) !== semAcento(fBairro)) return;
+        const p = l.pct ?? 0;
+        const color = !l.votos ? '#475569' : p >= 20 ? '#7c3aed' : p >= 10 ? '#a855f7' : p >= 5 ? '#c084fc' : '#e9d5ff';
+        const mk = L.circleMarker([l.lat, l.lon], { radius: 4 + Math.sqrt(l.votos / max) * 18, fillColor: color, color: '#fff', weight: 1, fillOpacity: 0.75 });
+        mk.bindPopup(`<div style="min-width:200px"><b>${esc(l.local || 'Local de votação')}</b><br/>${esc(l.bairro || '')}<br/><span style="opacity:.7">${esc(l.endereco || '')}</span><br/><b>${l.votos}</b> voto(s)${l.pct != null ? ` · ${l.pct}% dos válidos` : ''}</div>`);
+        mk.addTo(lgRef.current.tse); pts.push([l.lat, l.lon]);
+      });
+    }
+
     // Ao vivo
     lgRef.current.live?.clearLayers();
     if (layers.live) live.forEach((loc) => {
@@ -277,7 +345,7 @@ const CampaignMapPage: React.FC = () => {
 
     if (pts.length) { try { map.fitBounds(pts, { padding: [50, 50], maxZoom: 13 }); } catch { /* ignore */ } }
     setTimeout(() => { try { map.invalidateSize(); } catch { /* ignore */ } }, 120);
-  }, [coords, layers, equipeGroups, visitaGroups, meetingGroups, live, sentiment]);
+  }, [coords, layers, equipeGroups, visitaGroups, meetingGroups, live, sentiment, tseLocais, fBairro]);
 
   const toggle = (k: keyof typeof layers) => setLayers((p) => ({ ...p, [k]: !p[k] }));
   const goFullscreen = () => { try { wrapRef.current?.requestFullscreen?.(); } catch { /* ignore */ } };
@@ -356,8 +424,54 @@ const CampaignMapPage: React.FC = () => {
             <input type="checkbox" checked={layers.sentimento} onChange={() => toggle('sentimento')} className="accent-rose-500" />
             <span className="flex items-center gap-1">🌡️ Sentimento <span className="text-[10px] text-slate-500">({sentiment.length})</span></span>
           </label>
+          <label className="flex items-center gap-2 text-sm cursor-pointer text-slate-300" title="Resultado oficial de eleições passadas, por local de votação (Portal de Dados Abertos do TSE).">
+            <input type="checkbox" checked={layers.tse} onChange={() => toggle('tse')} className="accent-violet-500" />
+            <span className="flex items-center gap-1">🗳️ Votos oficiais (TSE)</span>
+          </label>
           {geocoding && <span className="flex items-center gap-1 text-xs text-slate-500"><Loader2 className="w-3.5 h-3.5 animate-spin" /> localizando pontos…</span>}
         </div>
+
+        {layers.tse && (
+          <div className="flex flex-wrap items-center gap-2 mb-3 text-sm">
+            {tseEleicoes.length > 0 && (
+              <select value={tseEleicao} onChange={(e) => setTseEleicao(e.target.value)}
+                      className="bg-slate-800 border border-white/10 rounded-lg px-3 py-2 text-sm text-slate-200">
+                <option value="">Eleição e cargo…</option>
+                {tseEleicoes.map((e) => (
+                  <option key={`${e.ano}|${e.turno}|${e.cd_cargo}`} value={`${e.ano}|${e.turno}|${e.cd_cargo}`}>
+                    {e.ano} · {e.turno}º turno · {e.ds_cargo}
+                  </option>
+                ))}
+              </select>
+            )}
+            {tseVotaveis.length > 0 && (
+              <select value={tseNumero} onChange={(e) => setTseNumero(e.target.value)}
+                      className="bg-slate-800 border border-white/10 rounded-lg px-3 py-2 text-sm text-slate-200 max-w-xs">
+                <option value="">Candidato ou legenda…</option>
+                {tseVotaveis.map((v) => (
+                  <option key={v.nr_votavel} value={v.nr_votavel}>{v.nr_votavel} · {v.nm_votavel} ({v.qt_votos.toLocaleString('pt-BR')})</option>
+                ))}
+              </select>
+            )}
+            {tseMsg && <span className="text-xs text-slate-400">{tseMsg}</span>}
+            {tseResumo && (
+              <span className="text-xs text-violet-300">
+                {tseResumo.totalVotos.toLocaleString('pt-BR')} votos no município{tseResumo.pct != null ? ` · ${tseResumo.pct}% dos válidos` : ''}
+                {tseResumo.semCoord > 0 ? ` · ${tseResumo.semCoord} local(is) sem coordenada no TSE` : ''}
+              </span>
+            )}
+          </div>
+        )}
+        {layers.tse && tseResumo && tseResumo.bairros.length > 0 && (
+          <div className="mb-3 text-xs text-slate-300">
+            <p className="text-[10px] uppercase text-slate-500 font-bold mb-1">Bairros com mais votos (bairro informado pelo TSE)</p>
+            <div className="flex flex-wrap gap-2">
+              {tseResumo.bairros.slice(0, 10).map((b) => (
+                <span key={b.bairro} className="bg-slate-800 rounded px-2 py-1">{b.bairro}: <b>{b.votos.toLocaleString('pt-BR')}</b>{b.pct != null ? ` (${b.pct}%)` : ''}</span>
+              ))}
+            </div>
+          </div>
+        )}
 
         {!hasLeaflet ? (
           <p className="text-sm text-slate-400 p-6">Mapa indisponível (biblioteca não carregada). Recarregue a página.</p>
