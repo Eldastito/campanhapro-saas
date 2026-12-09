@@ -32,7 +32,9 @@ import { SOCIAL_SIGNAL_BUS_VERSION } from '../src/server/modules/social/intellig
 
 const CAMP = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 const OTHER = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
-const NOW = new Date('2026-08-27T12:00:00Z');
+// Relativo ao relógio real: a janela padrão de getSignalStats ("últimos 7 dias")
+// usa Date.now(). Com data fixa o teste quebrava sozinho 7 dias depois de escrito.
+const NOW = new Date(Math.floor(Date.now() / 3_600_000) * 3_600_000);
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 

@@ -52,6 +52,7 @@ import { createRoutinesRouter } from './src/server/modules/routines/routinesRout
 import { createBudgetRouter } from './src/server/modules/budget/budgetRouter';
 import { createMeetingsRouter } from './src/server/modules/meetings/meetingsRouter';
 import { createIntelRouter } from './src/server/modules/intel/intelRouter';
+import { createTseVotosRouter } from './src/server/modules/tse/tseVotosRouter';
 import { createFraudGuardsRouter } from './src/server/modules/fraudGuards/fraudGuardsRouter';
 import { createSocialRouter } from './src/server/modules/social/socialRouter';
 import { createSocialSignalsRouter } from './src/server/modules/social/socialSignalsRouter';
@@ -310,6 +311,8 @@ async function startServer() {
     app.use('/api/v1/budget', requireAuth, expensiveLimiter, requireFeature(supabaseAdmin, 'budget_ceo'), createBudgetRouter(supabaseAdmin, requireAiBudget(supabaseAdmin)));
     app.use('/api/v1/meetings', requireAuth, expensiveLimiter, requireFeature(supabaseAdmin, 'meetings'), createMeetingsRouter(supabaseAdmin));
     app.use('/api/v1/intel', requireAuth, expensiveLimiter, requireFeature(supabaseAdmin, 'intelligence'), requireAiBudget(supabaseAdmin), createIntelRouter(supabaseAdmin));
+    // Votos oficiais do TSE por local de votação (dado público, só leitura, sem IA).
+    app.use('/api/v1/tse', requireAuth, mutationLimiter, createTseVotosRouter(supabaseAdmin));
     app.use('/api/v1/fraud-guards', requireAuth, mutationLimiter, createFraudGuardsRouter(supabaseAdmin));
     app.use('/api/v1/social', requireAuth, mutationLimiter, createSocialRouter(supabaseAdmin));
     // Signals endpoints mounted under the same /social prefix — kept separate
